@@ -1,0 +1,27 @@
+services:
+
+  opencode:
+
+    build: .
+
+    working_dir: /workspace
+
+    volumes:
+      # katalog projektu
+      - .:/workspace
+
+      # auth, historia, storage (trwałe między uruchomieniami)
+      - opencode-storage:/root/.local/share/opencode
+
+    stdin_open: true
+    tty: true
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+volumes:
+
+  opencode-storage:

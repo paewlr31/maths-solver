@@ -1,0 +1,174 @@
+@startuml
+title Diagram przepływu agentów w systemie Math Solver
+
+!theme plain
+skinparam backgroundColor #FFFFFF
+skinparam defaultTextAlignment center
+skinparam packageBorderColor #4477AA
+skinparam packageBackgroundColor #EEF4FF
+skinparam nodeBorderColor #4477AA
+skinparam nodeBackgroundColor #DDE8FF
+skinparam databaseBorderColor #339933
+skinparam databaseBackgroundColor #E8FFE8
+skinparam rectangleBorderColor #CC6633
+skinparam rectangleBackgroundColor #FFF0E8
+skinparam actorBorderColor #CC3333
+skinparam actorBackgroundColor #FFE8E8
+skinparam arrowColor #555555
+skinparam noteBackgroundColor #FFFDF0
+
+' ─── AKTORZY ───
+actor "Operator\n(nauczyciel)" as Op
+actor "Uczeń" as Student
+
+' ─── OPNECODE ───
+node "OpenCode Global\n(model: deepseek-v4-flash-free)" as GlobalOC {
+  note right
+    **Cel:** rozwój projektu
+    Agent: code-reviewer
+    Edycja kodu, refaktoring
+  end note
+}
+
+node "OpenCode Engine\n(model: deepseek-v4-flash)" as EngineOC {
+  component "cli.py\norkiestrator" as CLI
+
+  note right
+    **7 poleceń CLI:**
+    • queue — dodaj zadanie
+    • process — uruchom pipeline
+    • review — podgląd wyniku
+    • fix — popraw po feedbacku
+    • organize — aktualizuj wiki
+    • list — lista zadań
+    • reprocess — rozwiąż ponownie
+  end note
+}
+
+' ─── DOCKER ───
+node "Docker (math-engine)" as Docker {
+  rectangle "1. Solver" as Solver
+  rectangle "2. Formatter" as Form
+  rectangle "3. Visualizer" as Vis
+  rectangle "4. JSXGraph\n   Builder" as Builder
+  rectangle "5. Wiki\n   Checker" as Checker
+  rectangle "6. JSON\n   Fixer" as JsonFixer
+
+  rectangle "7. Fixer" as Fixer
+  rectangle "8. Viz-Fixer" as VizFixer
+
+  rectangle "9. Wiki\n   Organizer" as Organizer
+  rectangle "10. Viz\n    Builder" as VizBuilder
+}
+
+' ─── DANE ───
+database "tasks/processing/{tid}/" as TaskDir {
+}
+database "Wiki\nbaza wiedzy" as Wiki {
+}
+
+' ─── ADMIN WEB APP ───
+node "Admin Web App (engine/app)" as Admin {
+  component "FastAPI\nserver.py" as Server
+  database "SQLite\ntasks.db" as DB
+  component "React Frontend\n(Kanban + TaskDetail)" as Frontend
+}
+
+' ─── PRZYSZŁOŚĆ ───
+node "System studencki\n(planowany)" as Future {
+  component "FastAPI +\nPostgreSQL" as StudentServer
+  component "React UI\n(przeglądanie)" as StudentFrontend
+}
+
+' ─── PIPELINE GŁÓWNY ───
+CLI -down-> Docker : docker run --rm
+Solver -right-> Form : solution.md
+Form -right-> Vis : result.json\n{task, solution}
+Vis -right-> Builder : + geometry blocks
+Builder -right-> Checker : + JSXGraph code
+Checker -right-> JsonFixer : walidacja JSON
+JsonFixer -right-> TaskDir : final result.json
+
+Solver -down-> TaskDir : odczyt: input.md
+TaskDir -up-> Solver :
+
+' ─── FIX FLOW ───
+Fixer -down-> VizFixer : poprawione bloki\nnarracyjne
+VizFixer -down-> Builder : poprawiona\ndescription + JS
+
+' ─── WIKI ───
+Organizer -down-> Wiki : nowe reguły
+Wiki -up-> Checker : reguły walidacji
+TaskDir -right-> Wiki : unprocessed_queue/
+
+' ─── OPERATOR ───
+Op -down-> CLI : queue / fix / organize
+Op -down-> Frontend : recenzja + feedback
+Op -down-> Server : upload zdjęcia
+
+' ─── ADMIN APP ───
+Server -down-> DB : CRUD
+Server -down-> CLI : subprocess()
+Server -down-> Frontend : REST API + WebSocket
+Server -down-> TaskDir : odczyt result.json
+
+Frontend -up-> Server : API calls
+
+' ─── PRZYSZŁOŚĆ ───
+Student -down-> StudentFrontend
+StudentFrontend -up-> StudentServer
+StudentServer -up-> DB : odczyt (published)
+
+' ─── LLM NOTES ───
+note right of Solver #FFE8E8
+  <b>LLM: DeepSeek</b>
+  (przez OpenCode API)
+  Model: deepseek-v4-flash
+end note
+
+note right of Fixer #FFE8E8
+  <b>LLM: DeepSeek</b>
+  (przez OpenCode API)
+end note
+
+note right of Organizer #FFE8E8
+  <b>LLM: DeepSeek</b>
+  (przez OpenCode API)
+end note
+
+note right of Server #E8FFE8
+  <b>LLM: Google Gemini</b>
+  Tylko ekstrakcja
+  treści z obrazów
+  Model: gemini-3.1-flash-lite
+end note
+
+note left of Form #F0F0FF
+  <b>SymPy</b>
+  Weryfikacja
+  matematyczna
+  (nieaktywna)
+end note
+
+note left of Builder #F0FFF0
+  <b>JSXGraph</b>
+  Geometria
+  interaktywna
+  WebGL
+end note
+
+' ─── LEGENDA ───
+note as Legend #FEFEFE
+  <b>Legenda</b>
+
+  [Agent LLM]  — używa modelu językowego
+  [Agent bez LLM] — deterministyczny
+  <i>Kursywa</i> — dane/pliki
+  <b>Pogrubienie</b> — systemy/komponenty
+
+  Pipeline: 1 → 2 → 3 → 4 → 5 → 6
+  Fix:      7 → 8 → 4 → 6
+  Wiki:     9 → aktualizacja reguł
+end note
+
+@enduml

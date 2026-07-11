@@ -1,0 +1,232 @@
+﻿\section{Implementacja aplikacji komputerowej umożliwiającej automatyczne rozwiązywanie zadań przez modele językowe oraz ocenę uzyskanych wyników.}
+
+W poprzednich rozdziałach wykazano, że duże modele językowe wykazują istotne ograniczenia w zakresie wieloetapowego rozumowania matematycznego, manipulacji symbolicznej oraz utrzymywania spójności logicznej w długich łańcuchach wnioskowania.
+
+Jednocześnie podejście polegające na budowie kolejnego systemu typu CAS (Computer Algebra System) nie stanowi optymalnego rozwiązania problemu. Systemy tego typu rozwiązują zadania w sposób formalny i deterministyczny, jednak nie odzwierciedlają sposobu rozumowania ucznia, który jest kluczowy w kontekście oceniania zgodnego z wymaganiami egzaminu maturalnego.
+
+Z tego względu zdecydowano się na zastosowanie podejścia agentowego, które pozwala połączyć elastyczność modeli językowych z kontrolą formalną nad procesem rozwiązywania zadania.
+
+\subsection{Podejście agentowe w kontekście rozwiązywania zadań matematycznych}
+
+System agentowy (ang. \textit{agent-based system}) polega na dekompozycji złożonego problemu na zestaw wyspecjalizowanych komponentów (agentów), z których każdy odpowiada za określony etap przetwarzania informacji.
+
+W kontekście niniejszej pracy agent definiowany jest jako komponent systemu realizujący jasno określoną funkcję w procesie rozwiązywania zadania, posiadający:
+\begin{itemize}
+\item określony cel działania,
+\item zdefiniowane wejście i wyjście (najczęściej w postaci plików),
+\item możliwość korzystania z modelu językowego lub narzędzi formalnych,
+\item ograniczony zakres odpowiedzialności,
+\item reguły walidacji sprawdzające poprawność wyniku.
+\end{itemize}
+
+W zaimplementowanym systemie występują dwa typy agentów:
+\begin{itemize}
+\item \textbf{Agenci LLM} --- wyspecjalizowane prompty zapisane jako pliki .md, które przy każdym wywołaniu wysyłają zapytanie do modelu językowego DeepSeek przez API środowiska OpenCode. Stanowią większość agentów w systemie.
+\item \textbf{Agenci deterministyczni} --- skrypty lub narzędzia działające bez udziału modelu językowego. W systemie przykładem jest walidator oparty na bibliotece SymPy, wykonujący weryfikację przez podstawienie wartości numerycznych i porównanie algebraiczne. Obecnie jest on nieaktywny, a jego funkcję przejął mechanizm walidacji oparty na bazie wiedzy Wiki.
+\end{itemize}
+
+Takie podejście pozwala na:
+\begin{itemize}
+\item rozdzielenie interpretacji językowej od obliczeń formalnych,
+\item kontrolę poprawności poszczególnych etapów rozwiązania,
+\item ograniczenie propagacji błędów pomiędzy etapami,
+\item wymuszenie struktury rozwiązania zgodnej z wymaganiami CKE,
+\item iteracyjną poprawę rozwiązań na podstawie feedbacku operatora.
+\end{itemize}
+\subsection{Wykorzystanie środowiska OpenCode}
+
+Implementacja systemu została oparta o środowisko OpenCode (opencode-ai) --- terminalowe narzędzie AI wspomagające programowanie, podobne w działaniu do Claude Code. OpenCode umożliwia definiowanie agentów jako plików .md, które wykonują konkretne zadania, komunikując się z API OpenCode proxy'ującym zapytania do modelu DeepSeek.
+
+W projekcie wykorzystano dwie osobne instancje OpenCode:
+\begin{itemize}
+\item \textbf{Globalna} --- służy do rozwoju projektu (edycja kodu, refaktoring, code review). Działa na maszynie dewelopera z modelem \texttt{opencode/deepseek-v4-flash-free}.
+\item \textbf{Engine} --- służy do uruchamiania pipeline'a matematycznego. Działa w izolowanym kontenerze Docker z modelem \texttt{deepseek/deepseek-v4-flash}. Zawiera 10 agentów realizujących kolejne etapy przetwarzania zadania.
+\end{itemize}
+
+Taki podział zapewnia izolację kontekstów --- rozwój systemu nie zakłóca działania pipeline'a rozwiązującego zadania.
+
+OpenCode pozwala na:
+\begin{itemize}
+\item definiowanie sekwencji agentów realizujących kolejne kroki rozwiązania,
+\item kontrolę przepływu danych pomiędzy agentami poprzez pliki,
+\item integrację modeli językowych z narzędziami zewnętrznymi (JSXGraph, SymPy),
+\item implementację reguł walidacji i oceny odpowiedzi na każdym etapie.
+\end{itemize}
+
+W odróżnieniu od pojedynczego wywołania modelu językowego, podejście to umożliwia iteracyjne przetwarzanie zadania oraz weryfikację wyników na każdym etapie.
+
+W systemie wykorzystywany jest wyłącznie model \textbf{DeepSeek v4 Flash} (za pośrednictwem API OpenCode) oraz \textbf{Google Gemini 3.1 Flash Lite} --- ten drugi wyłącznie do ekstrakcji treści zadań matematycznych ze zdjęć i skanów. Żadne inne modele (Claude, GPT, Llama) nie są używane.
+\subsection{Struktura zaimplementowanego systemu}
+
+Zaimplementowany system składa się z trzech głównych warstw: silnika rozwiązywania, panelu administracyjnego oraz bazy wiedzy wspieranej przez mechanizm Wiki.
+
+\subsubsection{Silnik rozwiązywania (Engine)}
+
+Silnik to pipeline agentów OpenCode uruchomiany w izolowanym kontenerze Docker. Obraz \texttt{math-engine} zawiera Python 3.11, Node.js 22.x, narzędzie opencode-ai oraz bibliotekę SymPy. Pipeline składa się z następujących agentów:
+
+\textbf{Pipeline główny (proces rozwiązywania):}
+\begin{enumerate}
+\item \textbf{Solver} --- odczytuje treść zadania z pliku \texttt{input.md}, rozwiązuje je krok po kroku i zapisuje wynik do \texttt{solution.md}.
+\item \textbf{Formatter} --- łączy treść zadania i rozwiązanie, dzieli na bloki według typu (tekst, wzór, nagłówek, geometria) i zapisuje w ustrukturyzowanym formacie \texttt{result.json}.
+\item \textbf{Visualizer} --- analizuje rozwiązanie i dodaje bloki geometrii interaktywnej tam, gdzie wizualizacja wspomaga zrozumienie.
+\item \textbf{JSXGraph Builder} --- dla każdego bloku geometrycznego generuje kod JavaScript wykorzystujący bibliotekę JSXGraph do tworzenia interaktywnych, WebGL-owych konstrukcji geometrycznych.
+\item \textbf{JSON Fixer} --- waliduje i naprawia strukturę pliku wynikowego.
+\end{enumerate}
+
+\textbf{Pipeline poprawkowy (Fix Flow --- po feedbacku operatora):}
+\begin{enumerate}
+\item \textbf{Fixer} --- odczytuje plik z feedbackiem, poprawia bloki narracyjne.
+\item \textbf{Viz-Fixer} --- poprawia opisy bloków geometrycznych oraz regeneruje kod JSXGraph.
+\item \textbf{JSON Fixer} --- waliduje końcowy JSON.
+\end{enumerate}
+
+\textbf{Zarządzanie bazą wiedzy:}
+\begin{itemize}
+\item \textbf{Wiki Organizer} --- agent wsadowy, który analizuje feedbacki operatora, wyciąga reguły i aktualizuje bazę wiedzy Wiki.
+\item \textbf{Wiki Checker} --- sprawdza rozwiązanie względem reguł zgromadzonych w Wiki (obecnie zakomentowany).
+\item \textbf{Viz Builder} --- narzędzie standalone do generowania wizualizacji JSXGraph z markerów \texttt{\#vis-start/\#vis-end}.
+\end{itemize}
+
+Łącznie system posiada 10 zdefiniowanych agentów, z czego 8 jest aktywnie wykorzystywanych w przepływach.
+\subsubsection{Panel administracyjny (Admin Web App)}
+
+Panel administracyjny umożliwia operatorowi zarządzanie zadaniami i recenzowanie rozwiązań. Został zbudowany w architekturze:
+\begin{itemize}
+\item \textbf{Backend:} FastAPI (Python) z bazą SQLite obsługiwaną przez SQLAlchemy asynchronicznie. Udostępnia REST API oraz WebSocket do streamowania logów pipeline'a w czasie rzeczywistym.
+\item \textbf{Frontend:} React 18 z TypeScript, Vite, TanStack Query, KaTeX (renderowanie LaTeX) oraz JSXGraph (geometria interaktywna). Stylowanie: Tailwind CSS.
+\end{itemize}
+
+Kluczowe funkcje panelu:
+\begin{itemize}
+\item Kanban board z kolumnami stanu (pending, running, reviewing, published, failed),
+\item szczegółowy widok zadania z blokami rozwiązania i edycją inline,
+\item mechanizm feedbacku i uruchamiania fix pipeline'a,
+\item upload zdjęć zadań i automatyczna ekstrakcja treści przez Google Gemini,
+\item publikacja rozwiązania po akceptacji operatora.
+\end{itemize}
+
+\subsubsection{Baza wiedzy (Wiki)}
+
+Wiki to systemowa baza wiedzy zarządzana przez agentów, znajdująca się w katalogu \texttt{engine/core/wiki/}. Zawiera:
+\begin{itemize}
+\item \texttt{index.md} --- automatycznie generowany spis treści,
+\item \texttt{patterns.md} --- wzorce udanych rozwiązań,
+\item \texttt{pitfalls.md} --- błędy do unikania,
+\item \texttt{concepts/} --- strony tematyczne per koncept matematyczny,
+\item \texttt{rules/} --- reguły wyciągnięte przez Wiki Organizera z feedbacków,
+\item \texttt{unprocessed\_queue/} --- feedback czekający na przetworzenie.
+\end{itemize}
+
+Mechanizm działania Wiki:
+\begin{enumerate}
+\item Operator wysyła feedback do zadania --- trafia do \texttt{unprocessed\_queue/}.
+\item Operator uruchamia polecenie \texttt{python cli.py organize}.
+\item Wiki Organizer analizuje feedbacki i wyciąga reguły do \texttt{wiki/rules/}.
+\item Kolejne uruchomienia pipeline'a uwzględniają zgromadzone reguły.
+\end{enumerate}
+\subsection{Przepływ danych między agentami}
+
+% === MIEJSCE NA DIAGRAM PLANTUML ===
+% Wyrenderuj diagram z pliku diagram-agent-flow.puml
+% i wstaw jako obrazek:
+% \begin{figure}[H]
+%   \centering
+%   \includegraphics[width=\textwidth]{diagram-agent-flow.png}
+%   \caption{Diagram przepływu agentów w systemie Math Solver}
+%   \label{fig:agent-flow}
+% \end{figure}
+% === KONIEC MIEJSCA NA DIAGRAM ===
+
+Główny przepływ danych w pipeline'ie przedstawia się następująco:
+
+\begin{verbatim}
+input.md -> Solver -> solution.md
+                        |
+                Formatter -> result.json {task: [...], solution: [...]}
+                        |
+                Visualizer -> + geometry blocks
+                        |
+                JSXGraph Builder -> + kod JSXGraph
+                        |
+                JSON Fixer -> walidacja
+                        |
+                final result.json
+\end{verbatim}
+
+Struktura pliku \texttt{result.json} zawiera dwie sekcje: \texttt{task} (treść zadania podzielona na bloki) oraz \texttt{solution} (rozwiązanie podzielone na bloki). Dostępne typy bloków to: \texttt{text}, \texttt{heading}, \texttt{formula} (LaTeX), \texttt{question} (z odpowiedzią), \texttt{warning}, \texttt{list} oraz \texttt{geometry} (z kodem JSXGraph i opisem konstrukcji).
+
+\subsection{Baza wiedzy (Wiki)}
+
+Istotnym elementem systemu jest mechanizm Wiki --- baz wiedzy zarządzanej przez agentów, która umożliwia kumulowanie wiedzy o skutecznych i nieskutecznych strategiach rozwiązywania zadań. Wiki znajduje się w katalogu \texttt{engine/core/wiki/} i składa się z następujących komponentów:
+
+\begin{itemize}
+\item \texttt{index.md} --- automatycznie generowany spis treści wszystkich reguł i stron tematycznych.
+\item \texttt{patterns.md} --- wzorce rozwiązań, które okazały się skuteczne. Zawiera opis sprawdzonych strategii, schematów postępowania oraz przykładów poprawnych rozwiązań.
+\item \texttt{pitfalls.md} --- katalog typowych błędów i nieudanych podejść. Każdy wpis zawiera opis błędnego rozumowania, przyczynę niepowodzenia oraz wskazówkę jak go uniknąć.
+\item \texttt{concepts/} --- katalog stron tematycznych, każda poświęcona jednemu konceptowi matematycznemu. Znajdują się tam szczegółowe opisy metod, wzory oraz przykłady. Przykładowe strony to: \texttt{sympy-weryfikacja.md}, \texttt{rownania-liniowe.md}, \texttt{nierownosci.md}, \texttt{faktoryzacja.md}.
+\item \texttt{rules/} --- katalog reguł wyciągniętych automatycznie przez agenta Wiki Organizer z feedbacków operatora. Reguły te są wykorzystywane przez agenta Wiki Checker do walidacji kolejnych rozwiązań.
+\item \texttt{unprocessed\_queue/} --- kolejka feedbacków od operatora, które czekają na przetworzenie przez Wiki Organizer.
+\item \texttt{processed/} --- feedbacki po przetworzeniu, zarchiwizowane po wyciągnięciu reguł.
+\item \texttt{log.md} --- dziennik zmian, rejestrujący historię aktualizacji wiki.
+\end{itemize}
+
+Mechanizm działania Wiki jest następujący:
+\begin{enumerate}
+\item Operator recenzuje rozwiązanie w panelu administracyjnym i wysyła feedback --- uwagi trafiają do katalogu \texttt{unprocessed\_queue/} w postaci plików JSON.
+\item Operator uruchamia polecenie \texttt{python cli.py organize}, które wywołuje agenta Wiki Organizer w kontenerze Docker.
+\item Wiki Organizer analizuje zgromadzone feedbacki, identyfikuje powtarzające się błędy i wzorce, a następnie generuje reguły, które zapisuje w \texttt{wiki/rules/}.
+\item Agent Wiki Checker (uruchamiany w pipeline głównym) sprawdza każde nowe rozwiązanie względem reguł zgromadzonych w Wiki, co pozwala uniknąć wcześniej popełnionych błędów.
+\end{enumerate}
+
+Wiki pełni zatem rolę systemu uczącego się --- każda iteracja pipeline'a i każdy feedback operatora przyczyniają się do poszerzania bazy wiedzy, co z czasem poprawia jakość generowanych rozwiązań.
+\subsection{Zakres testowanych zadań}
+
+W celu przeprowadzenia rzetelnej analizy skuteczności podejścia agentowego zdecydowano się na ograniczenie zbioru testowego do zadań, które stanowiły istotne wyzwanie dla modeli językowych w okresie grudzień 2025 -- styczeń 2026.
+
+Dobór taki pozwala skupić się na przypadkach granicznych, w których standardowe podejście oparte wyłącznie na modelu językowym zawodzi.
+
+Lista analizowanych zadań:
+\begin{itemize}
+\item [1.] \\
+\item [2.] \\
+\item [3.] \\
+\item [4.] \\
+\item [5.] \\
+\end{itemize}
+\subsection{Proces działania systemu}
+
+Dla każdego zadania system działa według następującego schematu:
+
+\begin{enumerate}
+\item Operator dodaje treść zadania do kolejki --- poleceniem \texttt{python cli.py queue "treść" --id nazwa} lub poprzez panel administracyjny (wprowadzając tekst ręcznie, bądź przesyłając zdjęcie, które jest automatycznie ekstrahowane przez Google Gemini).
+\item System uruchamia pipeline w izolowanym kontenerze Docker poleceniem \texttt{python cli.py process --id nazwa}.
+\item Agent Solver rozwiązuje zadanie, zapisując wynik do \texttt{solution.md}.
+\item Agent Formatter dzieli rozwiązanie na ustrukturyzowane bloki w \texttt{result.json}.
+\item Agent Visualizer dodaje bloki geometrii interaktywnej tam, gdzie wizualizacja wspomaga zrozumienie.
+\item Agent JSXGraph Builder generuje kod JavaScript dla każdego bloku geometrycznego.
+\item Agent JSON Fixer waliduje końcową strukturę danych.
+\item Operator recenzuje rozwiązanie w panelu administracyjnym --- może edytować bloki inline, dodać feedback lub zaakceptować rozwiązanie.
+\item W przypadku zastrzeżeń operator uruchamia pipeline poprawkowy (\texttt{python cli.py fix --id nazwa}), który automatycznie koryguje wskazane elementy.
+\item Po akceptacji operator publikuje rozwiązanie, które staje się widoczne dla uczniów.
+\end{enumerate}
+
+W odróżnieniu od standardowego podejścia, w którym model generuje jedną odpowiedź, system agentowy:
+\begin{itemize}
+\item wymusza jawność kroków rozwiązania,
+\item umożliwia kontrolę błędów na poziomie pośrednim,
+\item zapewnia zgodność z formalnymi kryteriami oceniania,
+\item umożliwia iteracyjną poprawę rozwiązania na podstawie feedbacku.
+\end{itemize}
+\subsection{Uzasadnienie wyboru podejścia}
+
+Zastosowanie systemu agentowego stanowi kompromis pomiędzy elastycznością modeli językowych a precyzją formalnych systemów matematycznych. Podejście to pozwala uniknąć zarówno błędów wynikających z probabilistycznej natury LLM, jak i nadmiernej sztywności klasycznych solverów matematycznych.
+
+W rezultacie uzyskano system, który:
+\begin{itemize}
+\item zachowuje strukturę rozwiązania zgodną z wymaganiami egzaminacyjnymi,
+\item ogranicza propagację błędów dzięki dekompozycji na niezależne etapy,
+\item umożliwia obiektywną ocenę jakości rozwiązań modeli językowych,
+\item wykorzystuje model językowy do generowania planu rozwiązania oraz poszczególnych kroków,
+\item weryfikuje poprawność kroków pośrednich poprzez walidację struktury danych oraz reguły zgromadzone w bazie wiedzy Wiki,
+\item w przypadku wykrycia błędów umożliwia ich automatyczną korektę w pipeline poprawkowym.
+\end{itemize}

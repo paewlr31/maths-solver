@@ -1,0 +1,8 @@
+[project]
+name = "math-tutor-engine"
+version = "0.1.0"
+description = "Lokalny pipeline agentów do rozwiązywania zadań matematycznych"
+requires-python = ">=3.11"
+dependencies = [
+    "sympy>=1.13",
+]
